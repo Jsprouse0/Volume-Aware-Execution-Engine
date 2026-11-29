@@ -2,39 +2,66 @@
 #include "slipstream/market.hpp"
 
 #include <charconv>
+#include <cstdint>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <variant>
 
 namespace {
 
 using namespace slipstream;
 
+constexpr std::uint16_t default_md_port = 14200;
+constexpr std::uint16_t default_oe_port = 14300;
+
+constexpr std::uint64_t ns_per_ms = 1'000'000;
+constexpr std::uint64_t default_window_ns = 30'000'000'000ULL;
+
 struct Settings {
-    Endpoint md{"127.0.0.1", 14200};
-    Endpoint oe{"127.0.0.1", 14300};
+    Endpoint md{"127.0.0.1", default_md_port};
+    Endpoint oe{"127.0.0.1", default_oe_port};
+
     std::string symbol;
-    std::uint64_t window_ns{30'000'000'000ULL};
+    std::uint64_t window_ns{default_window_ns};
 };
 
 void usage() {
-    std::cout << "slipstream --symbol SYMBOL [--vwap-window-ms 30000]\n"
-                 "           [--md-host 127.0.0.1] [--md-port 14200]\n"
-                 "           [--oe-host 127.0.0.1] [--oe-port 14300] [--transport tcp]\n";
+    std::cout
+        << "slipstream --symbol SYMBOL [--vwap-window-ms 30000]\n"
+        << "           [--md-host 127.0.0.1] [--md-port 14200]\n"
+        << "           [--oe-host 127.0.0.1] [--oe-port 14300]\n"
+        << "           [--transport tcp]\n";
 }
 
-std::uint64_t window_ns(std::string_view text) {
-    constexpr std::uint64_t ns_per_ms = 1'000'000;
-    std::uint64_t ms{};
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), ms);
+std::uint64_t parse_window_ns(std::string_view text) {
+    std::uint64_t milliseconds{};
 
-    if (error != std::errc{} || end != text.data() + text.size() || ms == 0 ||
-        ms > std::numeric_limits<std::uint64_t>::max() / ns_per_ms) {
-        throw std::invalid_argument("VWAP window must be a positive millisecond count that fits in nanoseconds");
+    const auto* begin = text.data();
+    const auto* end = begin + text.size();
+
+    const auto [ptr, error] = std::from_chars(
+        begin,
+        end,
+        milliseconds
+    );
+
+    constexpr auto max_window_ms =
+        std::numeric_limits<std::uint64_t>::max() / ns_per_ms;
+
+    if (error != std::errc{} ||
+        ptr != end ||
+        milliseconds == 0 ||
+        milliseconds > max_window_ms) {
+        throw std::invalid_argument(
+            "VWAP window must be a positive millisecond count "
+            "that fits in nanoseconds"
+        );
     }
 
-    return ms * ns_per_ms;
+    return milliseconds * ns_per_ms;
 }
 
 Settings read_settings(int argc, char** argv) {
@@ -44,7 +71,9 @@ Settings read_settings(int argc, char** argv) {
         const std::string_view key = argv[i];
 
         if (++i == argc) {
-            throw std::invalid_argument("missing value for " + std::string(key));
+            throw std::invalid_argument(
+                "missing value for " + std::string(key)
+            );
         }
 
         const std::string_view value = argv[i];
@@ -52,7 +81,7 @@ Settings read_settings(int argc, char** argv) {
         if (key == "--symbol") {
             settings.symbol = value;
         } else if (key == "--vwap-window-ms") {
-            settings.window_ns = window_ns(value);
+            settings.window_ns = parse_window_ns(value);
         } else if (key == "--md-host") {
             settings.md.host = value;
         } else if (key == "--md-port") {
@@ -64,7 +93,10 @@ Settings read_settings(int argc, char** argv) {
         } else if (key == "--transport" && value == "tcp") {
             continue;
         } else {
-            throw std::invalid_argument("unknown option or unsupported value: " + std::string(key));
+            throw std::invalid_argument(
+                "unknown option or unsupported value: " +
+                std::string(key)
+            );
         }
     }
 
@@ -76,7 +108,9 @@ Settings read_settings(int argc, char** argv) {
 }
 
 void print_vwap(const RollingVwap& window) {
-    std::cout << " window_qty=" << window.volume() << " vwap_x10000=";
+    std::cout
+        << " window_qty=" << window.volume()
+        << " vwap_x10000=";
 
     if (const auto price = window.price()) {
         std::cout << *price;
@@ -85,10 +119,52 @@ void print_vwap(const RollingVwap& window) {
     }
 }
 
+void print_trade(const Trade& trade, const RollingVwap& window) {
+    std::cout
+        << "VWAP"
+        << " symbol=" << trade.symbol
+        << " ts_ns=" << trade.ts_ns
+        << " trade_id=" << trade.id;
+
+    print_vwap(window);
+
+    std::cout << '\n';
+}
+
+void print_summary(
+    MarketState& market,
+    const Settings& settings
+) {
+    const auto& counts = market.counts();
+
+    std::cout
+        << "SUMMARY"
+        << " symbol=" << settings.symbol
+        << " quotes=" << counts.quotes
+        << " trades=" << counts.trades
+        << " ignored_quotes=" << counts.ignored_quotes
+        << " ignored_trades=" << counts.ignored_trades;
+
+    print_vwap(market.vwap());
+
+    if (const auto& quote = market.book()) {
+        std::cout
+            << " bid_px_x10000=" << quote->bid_px
+            << " bid_qty=" << quote->bid_qty
+            << " ask_px_x10000=" << quote->ask_px
+            << " ask_qty=" << quote->ask_qty;
+    }
+
+    std::cout << '\n';
+}
+
 void run(FeedTransport& transport, const Settings& settings) {
     MarketState market(settings.symbol, settings.window_ns);
 
-    auto on_message = [&](Feed feed, const Message& message) {
+    const auto on_message = [&market](
+        Feed feed,
+        const Message& message
+    ) {
         if (feed == Feed::quotes) {
             market.on_quote(std::get<Quote>(message));
             return;
@@ -97,35 +173,27 @@ void run(FeedTransport& transport, const Settings& settings) {
         const auto& trade = std::get<Trade>(message);
 
         if (market.on_trade(trade)) {
-            std::cout << "VWAP symbol=" << trade.symbol << " ts_ns=" << trade.ts_ns
-                      << " trade_id=" << trade.id;
-            print_vwap(market.vwap());
-            std::cout << '\n';
+            print_trade(trade, market.vwap());
         }
     };
 
-    auto on_listen = [&](std::uint16_t md_port, std::uint16_t oe_port) {
-        std::cout << "LISTEN MD " << settings.md.host << ':' << md_port
-                  << " OE " << settings.oe.host << ':' << oe_port << std::endl;
+    const auto on_listen = [&settings](
+        std::uint16_t md_port,
+        std::uint16_t oe_port
+    ) {
+        std::cout
+            << "LISTEN"
+            << " MD " << settings.md.host << ':' << md_port
+            << " OE " << settings.oe.host << ':' << oe_port
+            << std::endl;
     };
 
     transport.run(on_message, on_listen);
 
-    const auto& counts = market.counts();
-    std::cout << "SUMMARY symbol=" << settings.symbol << " quotes=" << counts.quotes
-              << " trades=" << counts.trades << " ignored_quotes=" << counts.ignored_quotes
-              << " ignored_trades=" << counts.ignored_trades;
-    print_vwap(market.vwap());
-
-    if (const auto& quote = market.book()) {
-        std::cout << " bid_px_x10000=" << quote->bid_px << " bid_qty=" << quote->bid_qty
-                  << " ask_px_x10000=" << quote->ask_px << " ask_qty=" << quote->ask_qty;
-    }
-
-    std::cout << '\n';
+    print_summary(market, settings);
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
@@ -135,8 +203,14 @@ int main(int argc, char** argv) {
 
     try {
         const auto settings = read_settings(argc, argv);
-        slipstream::TcpFeedTransport transport(settings.md, settings.oe);
+
+        slipstream::TcpFeedTransport transport(
+            settings.md,
+            settings.oe
+        );
+
         run(transport, settings);
+
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "slipstream: " << error.what() << '\n';

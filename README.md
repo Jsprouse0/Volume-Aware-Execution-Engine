@@ -18,7 +18,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-On this Windows machine, CMake and Ninja are bundled with CLion. If they are not on
+On  Windows machine, CMake and Ninja are bundled with CLion. If they are not on
 PATH, these PowerShell commands use the installed tools:
 
 ```powershell
@@ -138,3 +138,58 @@ connection to read. Each stream owns its own frame decoder. The VWAP ring
 allocates at setup. The codec uses strings and callback wrappers, and per-trade
 logging performs I/O. The project makes no allocation-free or latency claim.
 
+## Protocol decisions to confirm with the coach
+
+The codec follows the supplied **field tables**, in order, little-endian, with no
+padding. There are two conflicting body-size headings in that specification:
+
+| Message | Type | Heading says | Field sum used | Total frame bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Quote | 1 | 44 | 44 | 48 |
+| Trade | 2 | 49 | **41** | 45 |
+| Heartbeat | 3 | 8 | 8 | 12 |
+| SessionControl | 4 | 9 | 9 | 13 |
+| NewOrder | 10 | 42 | **50** | 54 |
+| ExecReport | 11 | 30 | 30 | 34 |
+
+No undocumented padding is invented. `GCMD/1` and `GCOE/1` are protocol names,
+not magic strings on the wire: each frame starts with the four specified header
+bytes. The OE trade feed uses the supplied type-2 Trade layout; inbound OE messages
+use types 10 and 11. The spec supplies no alternate layout for client trade prints.
+Confirm this convention and the two size discrepancies before interoperability testing.
+
+CSV has no trade ID, so IDs are deterministic 1-based trade ordinals over the
+entire file, assigned before symbol filtering. Empty aggressors become `?`.
+Symbols contain 1–12 printable non-space ASCII characters; full-width symbols
+need no null terminator. Short symbols are null padded.
+
+Price parsing uses integer digit accumulation: `101.25` becomes `1012500` exactly.
+More than four fractional digits and integer overflow are rejected. Signed wire
+prices, including negative values, are supported; trading constraints belong later.
+The parser supports the sample's unquoted CSV dialect, trims surrounding whitespace,
+skips descriptive preamble, checks required columns and nondecreasing timestamps,
+and reports data errors with line numbers. It loads and validates the file before
+replaying; streaming very large CSVs is a later optimization.
+
+The incremental decoder buffers at most 54 bytes, validates a header as soon as
+four bytes arrive, rejects unknown types/versions/lengths and invalid enum values,
+and reports a partial frame at EOF. After a decode/handler failure, discard that
+decoder. The handler must not reenter the same decoder. Messages passed to a
+handler are callback-local; copy them if they need to outlive the callback.
+
+## Tests and local walkthroughs
+
+`tests/m1_tests.cpp` includes independent literal Quote/Trade byte fixtures,
+round-trips for all six message types, signed limits, every two-chunk split for
+every message, every fixed chunk size over concatenated frames, deterministic
+random chunking, truncated EOF, malformed frames, CSV failures, complete sample
+conversion, fake-clock scheduling, and the OE receive path.
+
+`tests/m2_tests.cpp` checks window endpoints, ring wrap and overflow, extreme
+signed prices, and symbol filtering. It compares every SYNTH4 window in the
+supplied CSV to a separate reference calculation. Its TCP loopback tests
+cover an incomplete OE frame while MD is active, clean EOF, truncated EOF,
+and a trade sent to the MD port. The tests require local loopback access.
+
+- [M1 walkthrough](docs/M1_WALKTHROUGH.md) covers the codec and CSV scheduler.
+- [M2 walkthrough](docs/M2_WALKTHROUGH.md) covers sockets, L1 and VWAP, with an interview demo and LaTeX résumé bullets.
