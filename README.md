@@ -58,7 +58,7 @@ Format-Hex build/quotes.bin
 Format-Hex build/trades.bin
 ```
 
-## Full Simulation
+## CSV File sim
 This writes two quotes (96 bytes) and two trades (90 bytes). Each pair is 300 ms
 apart. Binary files retain CSV epoch timestamps, not actual file-write timestamps.
 Inspect the scheduling test to see the exact deadlines asserted without OS jitter.
