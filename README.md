@@ -1,6 +1,6 @@
 # Volume-Aware Execution Engine
 
-A C++20 market replay and execution-engine project through **Milestone 2**.
+A C++20 market replay and execution-engine project.
 `slipstream` listens on separate TCP ports for quotes and trades, tracks one
 instrument’s best bid and ask, and reports a trailing, trade-weighted VWAP.
 The project currently covers feed ingestion and market state. Order decisions
@@ -17,26 +17,6 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
-
-On  Windows machine, CMake and Ninja are bundled with CLion. If they are not on
-PATH, these PowerShell commands use the installed tools:
-
-```powershell
-$cmake = 'C:\Program Files\JetBrains\CLion 2026.2.3\bin\cmake\win\x64\bin\cmake.exe'
-$ctest = 'C:\Program Files\JetBrains\CLion 2026.2.3\bin\cmake\win\x64\bin\ctest.exe'
-& $cmake -S . -B build -G Ninja '-DCMAKE_MAKE_PROGRAM=C:/Program Files/JetBrains/CLion 2026.2.3/bin/ninja/win/x64/ninja.exe' -DCMAKE_CXX_COMPILER=C:/msys64/mingw64/bin/g++.exe -DCMAKE_BUILD_TYPE=Debug
-& $cmake --build build
-& $ctest --test-dir build --output-on-failure
-```
-
-In CLion, reload the CMake project and run **All Tests** from the run
-configuration dropdown. CTest supplies the sample CSV path automatically.
-For the TCP demo with a broken embedded terminal, use separate CMake Application
-configurations for `slipstream`, `md_client`, and `oe_client`. Set each
-working directory to the repository root, copy the arguments below into
-**Program arguments**, and start the server first.
-
-## M2 TCP demo
 
 Run these in three sessions from the repository root. Wait for the server's
 `LISTEN` line before starting the clients. The clients send every symbol so
@@ -55,8 +35,7 @@ and `.\build\oe_client.exe` with the same arguments. MD defaults to
 `--host` and `--port` to each client. Hosts are numeric IPv4 addresses.
 
 The server prints one VWAP line per selected trade, then a summary after both
-feeds reach EOF. With this example, the second trade lands exactly 300 ms
-after the first in event time. Both are included at the window boundary.
+feeds reach EOF. 
 
 ```text
 SUMMARY symbol=SYNTH4 quotes=2 trades=2 ignored_quotes=1 ignored_trades=1 window_qty=60 vwap_x10000=341883 bid_px_x10000=341700 bid_qty=800 ask_px_x10000=341800 ask_qty=1000
@@ -70,8 +49,6 @@ With the 30,000 ms window, the full run reports 1,572 matching quotes, 928
 matching trades, 5,333 ignored quotes, and 2,167 ignored trades. The final
 SYNTH4 window has 1,725 units and a VWAP of `33.5171`.
 
-## M1 file demo
-
 Run from the repository root in PowerShell:
 
 ```powershell
@@ -81,6 +58,7 @@ Format-Hex build/quotes.bin
 Format-Hex build/trades.bin
 ```
 
+## Full Simulation
 This writes two quotes (96 bytes) and two trades (90 bytes). Each pair is 300 ms
 apart. Binary files retain CSV epoch timestamps, not actual file-write timestamps.
 Inspect the scheduling test to see the exact deadlines asserted without OS jitter.
