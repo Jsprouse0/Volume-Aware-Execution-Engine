@@ -154,20 +154,3 @@ four bytes arrive, rejects unknown types/versions/lengths and invalid enum value
 and reports a partial frame at EOF. After a decode/handler failure, discard that
 decoder. The handler must not reenter the same decoder. Messages passed to a
 handler are callback-local; copy them if they need to outlive the callback.
-
-## Tests and local walkthroughs
-
-`tests/m1_tests.cpp` includes independent literal Quote/Trade byte fixtures,
-round-trips for all six message types, signed limits, every two-chunk split for
-every message, every fixed chunk size over concatenated frames, deterministic
-random chunking, truncated EOF, malformed frames, CSV failures, complete sample
-conversion, fake-clock scheduling, and the OE receive path.
-
-`tests/m2_tests.cpp` checks window endpoints, ring wrap and overflow, extreme
-signed prices, and symbol filtering. It compares every SYNTH4 window in the
-supplied CSV to a separate reference calculation. Its TCP loopback tests
-cover an incomplete OE frame while MD is active, clean EOF, truncated EOF,
-and a trade sent to the MD port. The tests require local loopback access.
-
-- [M1 walkthrough](docs/M1_WALKTHROUGH.md) covers the codec and CSV scheduler.
-- [M2 walkthrough](docs/M2_WALKTHROUGH.md) covers sockets, L1 and VWAP, with an interview demo and LaTeX résumé bullets.
